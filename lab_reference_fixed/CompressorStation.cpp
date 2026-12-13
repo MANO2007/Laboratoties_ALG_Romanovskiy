@@ -40,7 +40,12 @@ std::ostream& operator<<(std::ostream& output, const CompressorStation& station)
 }
 
 void CompressorStation::print() const {
-    std::cout << *this;
+    std::cout << "\n КС с Id" << id << "\n"
+        << "Название: " << name << "\n"
+        << "Количество цехов: " << numberOfWorkshops << "\n"
+        << "Количество работающих цехов: " << operatingWorkshops << "\n"
+        << "Класс станции: " << stationClass << "\n"
+        << "Станция " << (operatingWorkshops > 0 ? "Работает " : "Простаивает") << "\n";
 }
 
 void CompressorStation::startWorkshop() {

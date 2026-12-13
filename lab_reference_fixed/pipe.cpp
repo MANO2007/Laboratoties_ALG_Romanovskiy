@@ -7,11 +7,16 @@ Pipe::Pipe()
     : id(nextId++), name(""), length(0.0), diameter(0.0), repairing(false) {
 }
 
+Pipe::Pipe(const std::string& name, double length, double diameter)
+    : id(nextId++), name(name), length(length), diameter(diameter), repairing(false) {
+}
+
 void Pipe::updateNextId() {
     if (id >= nextId) nextId = id + 1;
 }
 
 int Pipe::getId() const { return id; }
+double Pipe::getDiameter() const { return diameter; }
 std::string Pipe::getName() const { return name; }
 bool Pipe::isRepairing() const { return repairing; }
 
@@ -46,7 +51,11 @@ std::ostream& operator<<(std::ostream& output, const Pipe& pipe) {
 }
 
 void Pipe::print() const {
-    std::cout << *this;
+    std::cout << "\nТруба с Id" << id << "\n"
+        << "Название: " << name << "\n"
+        << "Длина: " << length << " км\n"
+        << "Диаметр: " << diameter << " мм\n"
+        << "Состояние: " << (repairing ? "В ремонте" : "В работе") << "\n";
 }
 
 void Pipe::inTheRepair() {

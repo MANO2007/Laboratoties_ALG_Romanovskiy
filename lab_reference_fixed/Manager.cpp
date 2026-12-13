@@ -1,12 +1,13 @@
 #include "Manager.h"
 #include "Utils.h"
+#include "GasNetwork.h"
 #include <filesystem>
 #include <iostream>
 #ifdef _WIN32
 #include <windows.h>
 #endif
 
-void managePipes(std::map<int, Pipe>& pipes) {
+void managePipes(std::unordered_map<int, Pipe>& pipes, GasNetwork& network) {
     if (pipes.empty()) {
         std::cout << "Нет труб для работы.\n";
         return;
@@ -31,6 +32,7 @@ void managePipes(std::map<int, Pipe>& pipes) {
         if (action == 1) { pipes.at(id).setRepairing(true); count++; }
         else if (action == 2) { pipes.at(id).setRepairing(false); count++; }
         else if (action == 3) {
+            network.disconnectPipe(id);
             pipes.erase(id);
             LOG("delete pipes id=" + std::to_string(id));
             count++;
@@ -39,7 +41,7 @@ void managePipes(std::map<int, Pipe>& pipes) {
     std::cout << "Обработано труб: " << count << "\n";
 }
 
-void manageStations(std::map<int, CompressorStation>& stations) {
+void manageStations(std::unordered_map<int, CompressorStation>& stations, GasNetwork& network) {
     if (stations.empty()) {
         std::cout << "Нет КС для работы.\n";
         return;
@@ -64,6 +66,7 @@ void manageStations(std::map<int, CompressorStation>& stations) {
         if (action == 1) { stations.at(id).startWorkshop(); count++; }
         else if (action == 2) { stations.at(id).stopWorkshop(); count++; }
         else if (action == 3) {
+            network.disconnectStation(id);
             stations.erase(id);
             LOG("delete stations id=" + std::to_string(id));
             count++;
@@ -74,8 +77,9 @@ void manageStations(std::map<int, CompressorStation>& stations) {
 
 namespace {
 int menu() {
-    std::map<int, Pipe> pipe;
-    std::map<int, CompressorStation> compressorStation;
+    std::unordered_map<int, Pipe> pipe;
+    std::unordered_map<int, CompressorStation> compressorStation;
+    GasNetwork network;
 
     while (true) {
         std::cout << "\nМеню\n"
@@ -85,6 +89,9 @@ int menu() {
             << "4. Поиск и управление объектами\n"
             << "5. Сохранить в файл\n"
             << "6. Загрузить из файла\n"
+            << "7. Соединить КС трубой\n"
+            << "8. Топологическая сортировка\n"
+            << "9. Показать соединения сети\n"
             << "0. Выход\n\n";
 
         int choice = readInt("Ваш выбор: \n");
@@ -119,11 +126,11 @@ int menu() {
         case 4: {
             int type = readInt("С чем работаем? (1 - Трубы, 2 - КС): ");
             if (type == 1) {
-                managePipes(pipe);
+                managePipes(pipe, network);
                 LOG("manage_pipes");
             }
             else if (type == 2) {
-                manageStations(compressorStation);
+                manageStations(compressorStation, network);
                 LOG("manage_stations");
             }
             else std::cout << "Неверный выбор.\n";
@@ -145,6 +152,7 @@ int menu() {
             for (auto& pair : pipe) pair.second.saveToFile(file);
             file << compressorStation.size() << "\n";
             for (auto& pair : compressorStation) pair.second.saveToFile(file);
+            network.saveToFile(file);
 
             file.close();
             if (!file) {
@@ -168,6 +176,7 @@ int menu() {
 
             pipe.clear();
             compressorStation.clear();
+            network.clear();
             bool isBroken = false;
 
             for (int i = 0; i < pipeCount; ++i) {
@@ -192,11 +201,29 @@ int menu() {
                 break;
             }
 
+            if (!network.loadFromFile(file, pipe, compressorStation)) {
+                LOG("load_invalid_network file=" + filename);
+                std::cout << "Ошибка чтения соединений сети!\n";
+                pipe.clear();
+                compressorStation.clear();
+                network.clear();
+                break;
+            }
+
             file.close();
             std::cout << "Загружено труб: " << pipe.size() << ", КС: " << compressorStation.size() << "\n";
             LOG("load file=" + filename);
             break;
         }
+        case 7:
+            connectStations(network, pipe, compressorStation);
+            break;
+        case 8:
+            showTopologicalOrder(network, compressorStation);
+            break;
+        case 9:
+            network.print();
+            break;
         case 0:
             std::cout << "Выход\n";
             LOG("session_end");
