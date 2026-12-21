@@ -1,15 +1,38 @@
 #include "GasNetwork.h"
 #include "Utils.h"
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <queue>
 #include <string>
 #include <utility>
 
 namespace {
-bool allowedDiameter(double diameter) {
-    return diameter == 500 || diameter == 700 || diameter == 1000 || diameter == 1400;
+// В качестве веса берём длину. Ремонтируемую трубу нельзя использовать в пути.
+double pipeWeight(const Pipe& pipe) {
+    if (pipe.isRepairing() || !std::isfinite(pipe.getLength()) || pipe.getLength() <= 0)
+        return std::numeric_limits<double>::infinity();
+    return pipe.getLength();
+}
+
+// Условные целые единицы потока. Диаметр задан в мм, длина — в км.
+long long pipeCapacity(const Pipe& pipe) {
+    if (!std::isfinite(pipeWeight(pipe)) || !std::isfinite(pipe.getDiameter()) ||
+        pipe.getDiameter() <= 0) return 0;
+    const double diameterM = pipe.getDiameter() / 1000.0;
+    const double lengthM = pipe.getLength() * 1000.0;
+    const double value = 1000000.0 * std::sqrt(std::pow(diameterM, 5) / lengthM);
+    if (!std::isfinite(value) || value <= 0) return 0;
+    if (value >= static_cast<double>(std::numeric_limits<long long>::max()) / 2)
+        return std::numeric_limits<long long>::max();
+    return std::max(1LL, static_cast<long long>(std::llround(value)));
+}
+
+bool validEndpoints(int sourceId, int targetId,
+    const std::unordered_map<int, CompressorStation>& stations) {
+    return sourceId != targetId && stations.count(sourceId) && stations.count(targetId);
 }
 }
 
@@ -24,7 +47,10 @@ bool GasNetwork::connect(int pipeId, int inputStationId, int outputStationId,
         stations.find(inputStationId) == stations.end() ||
         stations.find(outputStationId) == stations.end() ||
         inputStationId == outputStationId ||
-        !allowedDiameter(pipes.at(pipeId).getDiameter())) {
+        !std::isfinite(pipes.at(pipeId).getDiameter()) ||
+        pipes.at(pipeId).getDiameter() <= 0 ||
+        !std::isfinite(pipes.at(pipeId).getLength()) ||
+        pipes.at(pipeId).getLength() <= 0) {
         return false;
     }
     connections.emplace(pipeId, Connection{pipeId, inputStationId, outputStationId});
@@ -103,6 +129,103 @@ bool GasNetwork::topologicalSort(
     return order.size() == stations.size();
 }
 
+ShortestPathResult GasNetwork::shortestPath(int sourceId, int targetId,
+    const std::unordered_map<int, Pipe>& pipes,
+    const std::unordered_map<int, CompressorStation>& stations) const {
+    ShortestPathResult result;
+    if (!validEndpoints(sourceId, targetId, stations)) return result;
+
+    std::unordered_map<int, std::vector<Connection>> outgoing;
+    for (const auto& pair : connections) {
+        const Connection& edge = pair.second;
+        auto pipe = pipes.find(edge.pipeId);
+        if (pipe != pipes.end() && std::isfinite(pipeWeight(pipe->second)))
+            outgoing[edge.inputStationId].push_back(edge);
+    }
+
+    using QueueItem = std::pair<double, int>;
+    std::priority_queue<QueueItem, std::vector<QueueItem>, std::greater<QueueItem>> queue;
+    std::unordered_map<int, double> distance;
+    std::unordered_map<int, std::pair<int, int>> previous;
+    distance[sourceId] = 0;
+    queue.push({0, sourceId});
+    while (!queue.empty()) {
+        const auto [currentDistance, stationId] = queue.top();
+        queue.pop();
+        if (currentDistance > distance.at(stationId)) continue;
+        if (stationId == targetId) break;
+        for (const Connection& edge : outgoing[stationId]) {
+            const double candidate = currentDistance + pipeWeight(pipes.at(edge.pipeId));
+            auto known = distance.find(edge.outputStationId);
+            if (known == distance.end() || candidate < known->second) {
+                distance[edge.outputStationId] = candidate;
+                previous[edge.outputStationId] = {stationId, edge.pipeId};
+                queue.push({candidate, edge.outputStationId});
+            }
+        }
+    }
+    if (!distance.count(targetId)) return result;
+    result.found = true;
+    result.lengthKm = distance.at(targetId);
+    for (int id = targetId; id != sourceId; id = previous.at(id).first) {
+        result.stationIds.push_back(id);
+        result.pipeIds.push_back(previous.at(id).second);
+    }
+    result.stationIds.push_back(sourceId);
+    std::reverse(result.stationIds.begin(), result.stationIds.end());
+    std::reverse(result.pipeIds.begin(), result.pipeIds.end());
+    return result;
+}
+
+long long GasNetwork::maximumFlow(int sourceId, int targetId,
+    const std::unordered_map<int, Pipe>& pipes,
+    const std::unordered_map<int, CompressorStation>& stations) const {
+    if (!validEndpoints(sourceId, targetId, stations)) return 0;
+    std::unordered_map<int, std::unordered_map<int, long long>> residual;
+    for (const auto& pair : connections) {
+        const Connection& edge = pair.second;
+        auto pipe = pipes.find(edge.pipeId);
+        if (pipe == pipes.end()) continue;
+        // Ограничение защищает суммы и обратные остаточные рёбра от переполнения.
+        const long long capacity = std::min(pipeCapacity(pipe->second),
+            std::numeric_limits<long long>::max() / static_cast<long long>(pipes.size() + 1));
+        if (capacity == 0) continue;
+        long long& total = residual[edge.inputStationId][edge.outputStationId];
+        if (capacity > std::numeric_limits<long long>::max() - total)
+            total = std::numeric_limits<long long>::max();
+        else total += capacity;
+        residual[edge.outputStationId][edge.inputStationId] += 0;
+    }
+
+    long long flow = 0;
+    while (true) {
+        std::queue<int> queue;
+        std::unordered_map<int, int> parent;
+        parent[sourceId] = sourceId;
+        queue.push(sourceId);
+        while (!queue.empty() && !parent.count(targetId)) {
+            int current = queue.front();
+            queue.pop();
+            for (const auto& edge : residual[current]) {
+                if (edge.second > 0 && !parent.count(edge.first)) {
+                    parent[edge.first] = current;
+                    queue.push(edge.first);
+                }
+            }
+        }
+        if (!parent.count(targetId)) break;
+        long long added = std::numeric_limits<long long>::max();
+        for (int id = targetId; id != sourceId; id = parent.at(id))
+            added = std::min(added, residual[parent.at(id)][id]);
+        for (int id = targetId; id != sourceId; id = parent.at(id)) {
+            residual[parent.at(id)][id] -= added;
+            residual[id][parent.at(id)] += added;
+        }
+        flow += added;
+    }
+    return flow;
+}
+
 void GasNetwork::saveToFile(std::ofstream& file) const {
     file << connections.size() << '\n';
     std::vector<int> pipeIds;
@@ -152,11 +275,8 @@ void connectStations(GasNetwork& network,
         return;
     }
 
-    int diameter = readInt("Диаметр трубы (500, 700, 1000 или 1400 мм): ");
-    if (!allowedDiameter(diameter)) {
-        std::cout << "Допустимые диаметры: 500, 700, 1000 и 1400 мм.\n";
-        return;
-    }
+    double diameter = 0;
+    readNumber(std::cin, "Диаметр трубы (мм): ", diameter, true);
 
     int pipeId = 0;
     for (const auto& pair : pipes) {
@@ -202,4 +322,38 @@ void showTopologicalOrder(const GasNetwork& network,
     }
     std::cout << '\n';
     LOG("topological_sort success");
+}
+
+void showShortestPath(const GasNetwork& network,
+    const std::unordered_map<int, Pipe>& pipes,
+    const std::unordered_map<int, CompressorStation>& stations) {
+    int sourceId = readInt("ID начальной КС: ");
+    int targetId = readInt("ID конечной КС: ");
+    if (!validEndpoints(sourceId, targetId, stations)) {
+        std::cout << "Нужны две разные существующие КС.\n";
+        return;
+    }
+    ShortestPathResult path = network.shortestPath(sourceId, targetId, pipes, stations);
+    if (!path.found) {
+        std::cout << "Путь не найден.\n";
+        return;
+    }
+    std::cout << "Кратчайший путь: КС " << path.stationIds.front();
+    for (size_t i = 0; i < path.pipeIds.size(); ++i)
+        std::cout << " --[труба " << path.pipeIds[i] << "]--> КС " << path.stationIds[i + 1];
+    std::cout << "\nОбщая длина: " << path.lengthKm << " км\n";
+}
+
+void showMaximumFlow(const GasNetwork& network,
+    const std::unordered_map<int, Pipe>& pipes,
+    const std::unordered_map<int, CompressorStation>& stations) {
+    int sourceId = readInt("ID начальной КС: ");
+    int targetId = readInt("ID конечной КС: ");
+    if (!validEndpoints(sourceId, targetId, stations)) {
+        std::cout << "Нужны две разные существующие КС.\n";
+        return;
+    }
+    std::cout << "Максимальный поток: "
+        << network.maximumFlow(sourceId, targetId, pipes, stations)
+        << " условных единиц\n";
 }

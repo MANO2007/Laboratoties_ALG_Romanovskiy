@@ -15,6 +15,7 @@ public:
     Pipe();
     int getId() const;
     double getDiameter() const;
+    double getLength() const;
     std::string getName() const;
     bool isRepairing() const;
     void setRepairing(bool newRepairing);

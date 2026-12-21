@@ -17,6 +17,7 @@ void Pipe::updateNextId() {
 
 int Pipe::getId() const { return id; }
 double Pipe::getDiameter() const { return diameter; }
+double Pipe::getLength() const { return length; }
 std::string Pipe::getName() const { return name; }
 bool Pipe::isRepairing() const { return repairing; }
 

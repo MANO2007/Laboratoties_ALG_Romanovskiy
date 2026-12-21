@@ -19,7 +19,6 @@ void writeUtcTime(std::ostream& output) {
         --days;
     }
 
-    // Перевод числа дней от 1970-01-01 в год, месяц и день без указателей.
     long long z = days + 719468;
     long long era = (z >= 0 ? z : z - 146096) / 146097;
     long long dayOfEra = z - era * 146097;

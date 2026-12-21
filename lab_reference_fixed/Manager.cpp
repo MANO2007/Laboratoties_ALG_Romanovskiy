@@ -92,6 +92,8 @@ int menu() {
             << "7. Соединить КС трубой\n"
             << "8. Топологическая сортировка\n"
             << "9. Показать соединения сети\n"
+            << "10. Кратчайший путь между КС\n"
+            << "11. Максимальный поток между КС\n"
             << "0. Выход\n\n";
 
         int choice = readInt("Ваш выбор: \n");
@@ -223,6 +225,12 @@ int menu() {
             break;
         case 9:
             network.print();
+            break;
+        case 10:
+            showShortestPath(network, pipe, compressorStation);
+            break;
+        case 11:
+            showMaximumFlow(network, pipe, compressorStation);
             break;
         case 0:
             std::cout << "Выход\n";
